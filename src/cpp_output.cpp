@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <map>
 #include <set>
 #include <iostream>
 
@@ -80,16 +81,115 @@ std::string gallium_active_class(const scxml_parser &sc)
 	return snake_to_pascal(sc.sc().name);
 }
 
-// gallium - interface events are PascalCase(@name) + suffix, e.g. SimpleActStartReq.
-bool gallium_event_on_interface(const std::string &active_class, const std::string &ev)
+struct gallium_interface_catalog {
+	std::set<std::string> evt_names;
+	std::map<std::string, std::string> evt_to_header_basename;
+};
+
+bool gallium_is_interface_header_filename(const std::string &filename)
 {
-	if (ev.size() <= active_class.size()) {
+	std::string lower = filename;
+	boost::algorithm::to_lower(lower);
+	constexpr size_t kSuffixLen = 11;  // "interface.h"
+	if (lower.size() < kSuffixLen) {
 		return false;
 	}
-	if (ev.compare(0, active_class.size(), active_class) != 0) {
-		return false;
+	return lower.compare(lower.size() - kSuffixLen, kSuffixLen, "interface.h") == 0;
+}
+
+std::string include_basename(const std::string &path)
+{
+	const auto pos = path.find_last_of("/\\");
+	return pos == std::string::npos ? path : path.substr(pos + 1);
+}
+
+// gallium - #include string for interface headers (basename only; peer dirs via project -I).
+std::string gallium_interface_include_string(const boost::filesystem::path &header_path)
+{
+	return include_basename(header_path.string());
+}
+
+// gallium - parse ADD_EVT(EventName) from a Gallium *Interface.h header.
+void gallium_parse_interface_header_file(const boost::filesystem::path &path,
+                                         gallium_interface_catalog &catalog)
+{
+	std::ifstream ifs(path.string().c_str());
+	if (!ifs) {
+		return;
 	}
-	return isupper(static_cast<unsigned char>(ev[active_class.size()])) != 0;
+	const std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+	const std::string include_path = gallium_interface_include_string(path);
+	static const boost::regex add_evt_re("ADD_EVT\\s*\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)");
+	for (boost::sregex_iterator it(content.begin(), content.end(), add_evt_re), end;
+	     it != end;
+	     ++it) {
+		const std::string name = (*it)[1].str();
+		if (name == "e_") {
+			continue;
+		}
+		catalog.evt_names.insert(name);
+		catalog.evt_to_header_basename[name] = include_path;
+	}
+}
+
+// gallium - recursive scan under scan_root for any *interface.h at any depth.
+void gallium_scan_interface_headers_recursive(const boost::filesystem::path &scan_root,
+                                              gallium_interface_catalog &catalog)
+{
+	if (!boost::filesystem::exists(scan_root)) {
+		return;
+	}
+	try {
+		const auto opts = boost::filesystem::directory_options::skip_permission_denied;
+		boost::filesystem::recursive_directory_iterator it(scan_root, opts);
+		const boost::filesystem::recursive_directory_iterator end;
+		for (; it != end; ++it) {
+			if (!boost::filesystem::is_regular_file(it->status())) {
+				continue;
+			}
+			if (!gallium_is_interface_header_filename(it->path().filename().string())) {
+				continue;
+			}
+			gallium_parse_interface_header_file(it->path(), catalog);
+		}
+	} catch (const boost::filesystem::filesystem_error &e) {
+		cerr << "warning: Gallium interface scan under " << scan_root.string() << ": " << e.what()
+		     << endl;
+	}
+}
+
+// gallium - walk up from chart dir to find firmware app/ root (Src/app).
+boost::filesystem::path gallium_find_app_root(boost::filesystem::path start)
+{
+	for (int depth = 0; depth < 32 && !start.empty(); ++depth) {
+		if (start.filename().string() == "app") {
+			return start;
+		}
+		boost::filesystem::path parent = start.parent_path();
+		if (parent == start) {
+			break;
+		}
+		start = parent;
+	}
+	return boost::filesystem::path();
+}
+
+gallium_interface_catalog gallium_build_interface_catalog(const boost::filesystem::path &chart_dir)
+{
+	gallium_interface_catalog catalog;
+	boost::filesystem::path scan_root = gallium_find_app_root(chart_dir);
+	if (scan_root.empty()) {
+		// Host / example charts outside Src/app: scan from the chart directory only.
+		scan_root = chart_dir;
+	}
+	gallium_scan_interface_headers_recursive(scan_root, catalog);
+	return catalog;
+}
+
+// gallium - true when kEventMap must use app::evt:: (ADD_EVT in scanned *interface.h only).
+bool gallium_event_uses_app_evt(const std::string &ev, const gallium_interface_catalog &catalog)
+{
+	return catalog.evt_names.count(ev) != 0;
 }
 
 // gallium - skip wildcards and done.state.* when building kEventMap[].
@@ -126,12 +226,6 @@ bool gallium_valid_cpp_label(const std::string &name)
 bool scxmlcc_c_pred(char c)
 {
 	return !isalnum(static_cast<unsigned char>(c));
-}
-
-std::string include_basename(const std::string &path)
-{
-	const auto pos = path.find_last_of("/\\");
-	return pos == std::string::npos ? path : path.substr(pos + 1);
 }
 
 } // namespace
@@ -1861,15 +1955,42 @@ void cpp_output::gen_sig_map(std::ostream &sig_map_out)
 	sig_map_out << "// Generated by scxmlcc --gallium (event map)" << endl;
 	sig_map_out << "// SCXML @name: " << component << endl;
 	sig_map_out << "// Event-map namespace: " << map_ns << endl;
-	sig_map_out << "// Types: app::evt:: if event is " << active_class
-	            << "+Uppercase*; else " << active_class << ":: (private AO)." << endl;
+	sig_map_out << "// Types: app::evt:: only for ADD_EVT names from *interface.h under Src/app (recursive);"
+	            << endl;
+	sig_map_out << "//        " << active_class << "::evt:: for all other chart events (private/timer)."
+	            << endl;
 	sig_map_out << endl;
 	sig_map_out << "#ifndef " << guard << "_EVENT_MAP_H" << endl;
 	sig_map_out << "#define " << guard << "_EVENT_MAP_H" << endl;
 	sig_map_out << endl;
 	sig_map_out << "#include <cstdint>" << endl;
 	sig_map_out << "#include \"" << machine_header << "\"" << endl;
-	sig_map_out << "#include \"" << interface_header << "\"" << endl;
+
+	const boost::filesystem::path chart_dir =
+	    opt.output.empty() ? opt.input.parent_path() : opt.output.parent_path();
+	const gallium_interface_catalog iface_catalog = gallium_build_interface_catalog(chart_dir);
+	const std::set<std::string> events = get_event_names();
+	std::set<std::string> iface_include_headers;
+	iface_include_headers.insert(interface_header);
+	for (std::set<std::string>::const_iterator i = events.begin(); i != events.end(); ++i) {
+		if (!sig_map_include_event(*i)) {
+			continue;
+		}
+		if (!gallium_event_uses_app_evt(*i, iface_catalog)) {
+			continue;
+		}
+		std::map<std::string, std::string>::const_iterator hi =
+		    iface_catalog.evt_to_header_basename.find(*i);
+		if (hi != iface_catalog.evt_to_header_basename.end()) {
+			iface_include_headers.insert(hi->second);
+		}
+	}
+
+	for (std::set<std::string>::const_iterator inc = iface_include_headers.begin();
+	     inc != iface_include_headers.end();
+	     ++inc) {
+		sig_map_out << "#include \"" << *inc << "\"" << endl;
+	}
 	sig_map_out << "#include \"" << model_header << "\"" << endl;
 	sig_map_out << "#include \"" << active_header << "\"" << endl;
 	sig_map_out << endl;
@@ -1882,7 +2003,6 @@ void cpp_output::gen_sig_map(std::ostream &sig_map_out)
 	sig_map_out << endl;
 	sig_map_out << "static constexpr EventHandler kEventMap[] = {" << endl;
 
-	const std::set<std::string> events = get_event_names();
 	bool first_row = true;
 	for (std::set<std::string>::const_iterator i = events.begin(); i != events.end(); ++i) {
 		if (!sig_map_include_event(*i)) {
@@ -1893,8 +2013,9 @@ void cpp_output::gen_sig_map(std::ostream &sig_map_out)
 			     << "\" is not a valid C++ identifier; Gallium event map will not compile until renamed"
 			     << endl;
 		}
-		const bool on_interface = gallium_event_on_interface(active_class, *i);
-		const std::string qual = on_interface ? ("app::evt::" + *i) : (active_class + "::" + *i);
+		const bool on_app_evt = gallium_event_uses_app_evt(*i, iface_catalog);
+		const std::string qual =
+		    on_app_evt ? ("app::evt::" + *i) : (active_class + "::evt::" + *i);
 		if (!first_row) {
 			sig_map_out << "," << endl;
 		}
