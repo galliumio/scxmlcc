@@ -195,7 +195,7 @@ scxmlcc --gallium -i simple_act.scxml -o simple_act.h
 | Event map (derived from `-o` stem) | `simple_act_event_map.h` |
 | Model forward decl + `user_model` | `SimpleActModel` |
 | Event-map namespace (`<@name>_evt`) | `simple_act_evt::type_to_handler` |
-| Includes in event map | `{output-basename}.h`, `{Pascal}Interface.h`, `{Pascal}Model.h`, `{Pascal}.h` |
+| Includes in event map | `{output-basename}.h`, `*Interface.h` for mapped `app::evt::` events, `{Pascal}.h` |
 
 SCXML transition events use **PascalCase** names copied into the map. **Interface** events must be prefixed with **PascalCase(`@name`)** (e.g. chart `simple_act` → prefix **`SimpleAct`**, events **`SimpleActStartReq`**, … → **`app::evt::`**). **Private** events (no prefix, e.g. **`Done`**, **`Failed`**) map to **`SimpleAct::`**. **`constexpr kEventMap[]`** of **`EventHandler`** `{ type, handler }` + linear lookup. Bind **`type_to_handler`** in **`ScxmlAdapter`**. **`fw::Evt::type`** holds the id (webserver uses string **`type`**).
 
