@@ -11,6 +11,8 @@
 
 using namespace std;
 
+// Host stub; firmware uses the real SimpleActModel.
+class SimpleActModel {};
 typedef sc_simple_act Machine;
 
 static void log_fired(const char *source, const char *target)
@@ -175,7 +177,8 @@ static bool dispatch_key(Machine &sm, char c)
 
 int main()
 {
-	Machine sm;
+	SimpleActModel user;
+	Machine sm(user);
 	print_help();
 	sm.init();
 

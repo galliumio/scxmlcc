@@ -22,6 +22,8 @@ using namespace std;
 
 typedef sc_hello_world sc;
 
+class HelloWorldModel {};
+
 template<> void sc::state_actions<sc::state_hello>::enter(sc::data_model &m)
 {
 	cout << "hello" << endl;	
@@ -34,8 +36,9 @@ template<> void sc::state_actions<sc::state_world>::enter(sc::data_model &m)
 
 int main(int argc, char *argv[])
 {
-	sc sc;
-	sc.init();
+	HelloWorldModel user;
+	sc machine(user);
+	machine.init();
 
 	return 0;
 }

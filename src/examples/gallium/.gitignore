@@ -1,7 +1,11 @@
-hello_world
+# Generated headers (in-source regen); scxmlcc_generator normally writes to build dir.
 hello_world.h
-# Generated headers (scxmlcc_generator → build dir); do not ignore simple_act/ folder.
-simple_act.h
-simple_act_event_map.h
+hello_world_event_map.h
+simple_act/simple_act.h
+simple_act/simple_act_event_map.h
+
+# Host demo binaries if copied into this tree (CMake targets gallium_hello_world, gallium_simple_act).
+gallium_hello_world
+gallium_hello_world.exe
 gallium_simple_act
 gallium_simple_act.exe

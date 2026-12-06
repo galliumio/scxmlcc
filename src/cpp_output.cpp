@@ -846,8 +846,10 @@ void cpp_output::gen_model_base_data()
 			constructs.push_back(make_pair(id, *expr_opt));
 		}
 	}
-        if(simple_model_ctor(opt)) out << tab << tab << "data_model(user_model* um)" << endl;
-        else out << tab << tab << "data_model(user_model* um, std::pmr::memory_resource* allocator)" << endl;
+        if(simple_model_ctor(opt)) {
+            if (opt.gallium) out << tab << tab << "data_model(user_model &um)" << endl;
+            else out << tab << tab << "data_model(user_model* um)" << endl;
+        } else out << tab << tab << "data_model(user_model* um, std::pmr::memory_resource* allocator)" << endl;
 	char delim(':');
 
 	for (pair_vect::const_iterator i_construct = constructs.begin(); i_construct != constructs.end(); ++i_construct) {
@@ -955,7 +957,9 @@ void cpp_output::gen_model_base()
 {
 	out << tab << "struct data_model" << endl;
 	out << tab << "{" << endl;
-	out << tab << tab << "user_model *user;" << endl;
+	// gallium - user_model & (required machine ctor arg); else upstream pointer + nullptr default.
+	if (opt.gallium) out << tab << tab << "user_model &user;" << endl;
+	else out << tab << tab << "user_model *user;" << endl;
 	if (runtime_queues(opt)) {
                 if (opt.cpp14) {
                       out << tab << tab << "std::deque<event> event_queue_int;" << endl;
@@ -1494,8 +1498,10 @@ void cpp_output::gen_sc()
 	// constructor
 	auto event_names = get_event_names();
 
-	if (simple_model_ctor(opt)) out << tab << classname() << "(user_model *user = nullptr)" << endl;
-	else out << tab << classname() << "(user_model *user = nullptr, std::pmr::memory_resource* allocator = std::pmr::get_default_resource())" << endl;
+	if (simple_model_ctor(opt)) {
+		if (opt.gallium) out << tab << classname() << "(user_model &user)" << endl;
+		else out << tab << classname() << "(user_model *user = nullptr)" << endl;
+	} else out << tab << classname() << "(user_model *user = nullptr, std::pmr::memory_resource* allocator = std::pmr::get_default_resource())" << endl;
 	out << tab << ": ";
 	if(opt.string_events && ! event_names.empty()) {
 		out << "event_map{";
